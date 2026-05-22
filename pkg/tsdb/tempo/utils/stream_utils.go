@@ -28,9 +28,20 @@ func GetHeadersFromIncomingContext(ctx context.Context, logger log.Logger) (map[
 		return nil, err
 	}
 
+	// Datasource-configured headers must take precedence: gRPC normalises header
+	// names to lowercase on the wire, so a forwarded `x-scope-orgid` would collide
+	// with a datasource-configured `X-Scope-OrgID` and either value could win.
+	configured := make(map[string]struct{}, len(headers))
+	for k := range headers {
+		configured[strings.ToLower(k)] = struct{}{}
+	}
+
 	// fetch team headers from outgoing context.
 	teamHeaders := getTeamHeaders(ctx, logger, plugin)
 	for k, v := range teamHeaders {
+		if _, clash := configured[strings.ToLower(k)]; clash {
+			continue
+		}
 		headers[k] = v
 	}
 	return headers, nil

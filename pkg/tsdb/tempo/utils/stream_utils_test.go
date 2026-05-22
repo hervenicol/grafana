@@ -2,6 +2,7 @@ package stream_utils
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -170,6 +171,36 @@ func TestGetHeadersFromIncomingContext_MergesIncomingMetadata_WhenToggleOn(t *te
 	assert.Equal(t, "policy-a,policy-b", headers[TeamHttpHeaderKeyCamel])
 	assert.Equal(t, "extra", headers["x-custom-forward"])
 	assert.Equal(t, "client-value-a,client-value-b", headers["X-Client"])
+}
+
+func TestGetHeadersFromIncomingContext_DatasourceHeaderWinsOverIncomingCollision(t *testing.T) {
+	jsonData := []byte(`{"httpHeaderName1": "X-Scope-OrgID"}`)
+	pluginCtx := backend.PluginContext{
+		DataSourceInstanceSettings: &backend.DataSourceInstanceSettings{
+			JSONData: jsonData,
+			DecryptedSecureJSONData: map[string]string{
+				"httpHeaderValue1": "tenant-a",
+			},
+		},
+	}
+	ctx := backend.WithPluginContext(context.Background(), pluginCtx)
+	ctx = config.WithGrafanaConfig(ctx, config.NewGrafanaCfg(map[string]string{
+		featuretoggles.EnabledFeatures: "streamingForwardTeamHeadersTempo",
+	}))
+	ctx = metadata.NewIncomingContext(ctx, metadata.Pairs(
+		"x-scope-orgid", "42",
+	))
+
+	headers, err := GetHeadersFromIncomingContext(ctx, testLogger())
+	require.NoError(t, err)
+
+	var orgIDValues []string
+	for k, v := range headers {
+		if strings.EqualFold(k, "X-Scope-OrgID") {
+			orgIDValues = append(orgIDValues, v)
+		}
+	}
+	assert.Equal(t, []string{"tenant-a"}, orgIDValues)
 }
 
 func TestGetClientOptionsHeaders_ParsesHeaders(t *testing.T) {
